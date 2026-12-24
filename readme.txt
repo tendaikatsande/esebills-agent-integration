@@ -4,7 +4,7 @@ Donate link: https://esebills.co.zw
 Tags: esebills, pesepay, payments, airtime, utility
 Requires at least: 5.8
 Tested up to: 7.0
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -29,7 +29,8 @@ This plugin connects your WordPress frontend to the EseBills Agent API, allowing
 1. Upload the `esebills-agent-integration` folder to `/wp-content/plugins/`, or upload the zip via **Plugins > Add New > Upload Plugin**.
 2. Activate the plugin through the **Plugins** screen.
 3. Go to **Settings > EseBills Agent** and enter your live `X-API-Key` from your EseBills agent dashboard.
-4. Add the shortcodes to your pages:
+4. On the same screen, enter your Cloudflare Turnstile site key and secret key (free, from Cloudflare > Turnstile). The checkout is public and uses your API key, so this is what keeps bots from placing orders through it.
+5. Add the shortcodes to your pages:
 
    **Products catalog page** — shows all products grouped by category:
 
@@ -81,6 +82,11 @@ Yes. All user-facing strings use WordPress i18n functions with the `esebills-age
 
 == Changelog ==
 
+= 1.3.0 =
+* Security: Cloudflare Turnstile check on the checkout. Add your keys in Settings > EseBills Agent.
+* Security: limits on purchase attempts per visitor, and on orders per phone number and per meter or account.
+* Admin warning while the checkout has no security check.
+
 = 1.2.0 =
 * New `[esebills_products]` shortcode — full product catalog grouped by category.
 * `[esebills_checkout]` now reads product code from URL (?product_code=XXXX) when omitted.
@@ -100,6 +106,9 @@ Yes. All user-facing strings use WordPress i18n functions with the `esebills-age
 * Product discovery, validation, and checkout via shortcode.
 
 == Upgrade Notice ==
+
+= 1.3.0 =
+Security release. After updating, add your Cloudflare Turnstile keys in Settings > EseBills Agent to turn on the checkout security check.
 
 = 1.2.0 =
 New `[esebills_products]` shortcode available. Add it to a page to let customers browse products by category before checkout. No breaking changes.

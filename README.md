@@ -3,7 +3,7 @@ Contributors: esebills
 Tags: esebills, pesepay, airtime, zesa, payments
 Requires at least: 5.8
 Tested up to: 7.0
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 License: GPLv2 or later
 
 Integrate EseBills Agent API into your WordPress site to sell utility tokens, airtime, and data bundles — all payments processed securely via Pesepay.
