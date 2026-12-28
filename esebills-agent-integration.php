@@ -111,6 +111,15 @@ class EseBills_Checkout_Guard {
     const ORDERS_PER_RECIPIENT  = 5;  // Per day.
     const SITEVERIFY_URL        = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
+    /** Fields that name who an order is for. The shared ZETDC main meter of an Intel sub-meter is not one. */
+    private static $recipient_fields = array(
+        'meternumber', 'intelmeternumber', 'accountnumber', 'membernumber', 'policynumber', 'recipientemail',
+        'targetmobile', 'targetphonenumber', 'recipientphonenumber', 'mobilenumber', 'msisdn',
+    );
+
+    /** Values that many customers share, so they do not tell recipients apart on their own. */
+    private static $shared_fields = array('productcode', 'productname', 'campaignid', 'months', 'zesameternumber', 'councilcode');
+
     /** Cloudflare's edge ranges, from https://www.cloudflare.com/ips */
     private static $cloudflare = array(
         '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
@@ -136,9 +145,10 @@ class EseBills_Checkout_Guard {
     /**
      * Checks a submitted order before it is sent to EseBills.
      *
+     * @param array $declared The product's own fields, from the product API.
      * @return true|WP_Error
      */
-    public static function check($product_code, $phone, $req_fields) {
+    public static function check($product_code, $phone, $req_fields, $declared) {
         $ip = self::client_ip();
 
         // Every attempt counts against the address, even one that fails.
@@ -161,19 +171,19 @@ class EseBills_Checkout_Guard {
             return new WP_Error('esebills_limit', __('Too many orders for this phone number. Please try again later.', 'esebills-agent-integration'));
         }
 
-        $recipient = self::recipient($product_code, $req_fields);
-        if ($recipient !== '' && self::uses('to', $recipient) >= self::ORDERS_PER_RECIPIENT) {
-            return new WP_Error('esebills_limit', __('This meter, account or number has reached today\'s purchase limit. Please try again tomorrow.', 'esebills-agent-integration'));
+        foreach (self::recipients($product_code, $req_fields, $declared) as $recipient) {
+            if (self::uses('to', $recipient) >= self::ORDERS_PER_RECIPIENT) {
+                return new WP_Error('esebills_limit', __('This meter, account or number has reached today\'s purchase limit. Please try again tomorrow.', 'esebills-agent-integration'));
+            }
         }
 
         return true;
     }
 
     /** After EseBills accepted an order: counts it against the phone and the recipient. */
-    public static function started($product_code, $phone, $req_fields) {
+    public static function started($product_code, $phone, $req_fields, $declared) {
         self::record('phone', substr(preg_replace('/\D/', '', $phone), -9), HOUR_IN_SECONDS);
-        $recipient = self::recipient($product_code, $req_fields);
-        if ($recipient !== '') {
+        foreach (self::recipients($product_code, $req_fields, $declared) as $recipient) {
             self::record('to', $recipient, DAY_IN_SECONDS);
         }
     }
@@ -212,21 +222,59 @@ class EseBills_Checkout_Guard {
         return true;
     }
 
-    /** The product and what it is bought for, ignoring letter case, spaces and field order. */
-    private static function recipient($product_code, $req_fields) {
-        $values = array();
+    /** Keeps only the fields the product asks for, so nothing made up is counted or sent on. */
+    public static function known_fields($req_fields, $declared) {
+        $names   = wp_list_pluck($declared, 'name');
+        $names[] = 'ProductCode';
+        return array_intersect_key($req_fields, array_flip($names));
+    }
+
+    /**
+     * Who an order is for, as one or more keys that are each limited. Each known
+     * recipient field counts on its own, and so do the product's required fields
+     * together, so changing the other fields does not look like a new recipient.
+     */
+    private static function recipients($product_code, $req_fields, $declared) {
+        $keys = array();
+        $all  = array();
         foreach ($req_fields as $name => $value) {
             $name  = strtolower((string) $name);
-            $value = strtolower(preg_replace('/\s+/', '', (string) $value));
-            if ($name !== 'productcode' && $name !== 'productname' && $value !== '') {
-                $values[$name] = $value;
+            $value = strtolower(preg_replace('/[^\p{L}\p{N}]+/u', '', (string) $value));
+            if ($value === '' || $name === 'productcode' || $name === 'productname') {
+                continue;
+            }
+            // The same phone can be written 077..., 26377... or +26377...
+            if (preg_match('/mobile|phone|msisdn/', $name) && preg_match('/^\d{9,}$/', $value)) {
+                $value = substr($value, -9);
+            }
+            $all[$name] = $value;
+            if (in_array($name, self::$recipient_fields, true)) {
+                $keys[] = $value;
             }
         }
-        if (empty($values)) {
-            return '';
+
+        $required = array();
+        foreach ($declared as $field) {
+            $name = strtolower($field['name']);
+            $type = isset($field['type']) ? strtoupper($field['type']) : '';
+            if (empty($field['optional']) && isset($all[$name]) && !in_array($name, self::$shared_fields, true)
+                && !in_array($type, array('BOOLEAN', 'DROPDOWN', 'DATE'), true)) {
+                $required[$name] = $all[$name];
+            }
         }
-        ksort($values);
-        return strtoupper($product_code) . '|' . implode('|', $values);
+        ksort($required);
+        $keys[] = implode('|', $required);
+
+        $keys = array_unique(array_filter($keys, 'strlen'));
+        if (empty($keys) && !empty($all)) {
+            // Nothing tells us which field is the recipient: use them all.
+            ksort($all);
+            $keys[] = implode('|', $all);
+        }
+        foreach ($keys as $i => $key) {
+            $keys[$i] = strtoupper($product_code) . '|' . $key;
+        }
+        return $keys;
     }
 
     private static function counter($type, $value) {
@@ -425,6 +473,16 @@ function esebills_checkout_shortcode($atts) {
         return '<div class="esebills-checkout esebills-checkout--empty"><div class="esebills-checkout-header"><p>' . esc_html__('No product selected.', 'esebills-agent-integration') . '</p></div><div class="esebills-form">' . $back . '</div></div>';
     }
 
+    $data = EseBills_API_Service::get_product_requirements($product_code);
+
+    if (is_wp_error($data)) {
+        return '<p>' . esc_html($data->get_error_message()) . '</p>';
+    }
+
+    $product         = $data['product'];
+    $required_fields = isset($data['requiredFields']) ? $data['requiredFields'] : array();
+    $options         = isset($data['purchaseOptions']) ? $data['purchaseOptions'] : array();
+
     $output = '';
     $request_method = isset($_SERVER['REQUEST_METHOD']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD'])) : '';
     if ($request_method === 'POST' && isset($_POST['esebills_submit_payment'])) {
@@ -444,6 +502,8 @@ function esebills_checkout_shortcode($atts) {
                 }
             }
 
+            $req_fields = EseBills_Checkout_Guard::known_fields($req_fields, $required_fields);
+
             $payload = array(
                 'email'                         => $email,
                 'phoneNumber'                   => $phone,
@@ -458,10 +518,10 @@ function esebills_checkout_shortcode($atts) {
                 'productRequiredFields'         => $req_fields
             );
 
-            $allowed = EseBills_Checkout_Guard::check($product_code, $phone, $req_fields);
+            $allowed = EseBills_Checkout_Guard::check($product_code, $phone, $req_fields, $required_fields);
             $result  = is_wp_error($allowed) ? $allowed : EseBills_API_Service::process_payment($payload);
             if (!is_wp_error($result)) {
-                EseBills_Checkout_Guard::started($product_code, $phone, $req_fields);
+                EseBills_Checkout_Guard::started($product_code, $phone, $req_fields, $required_fields);
             }
 
             if (is_wp_error($result)) {
@@ -487,16 +547,6 @@ function esebills_checkout_shortcode($atts) {
             }
         }
     }
-
-    $data = EseBills_API_Service::get_product_requirements($product_code);
-
-    if (is_wp_error($data)) {
-        return '<p>' . esc_html($data->get_error_message()) . '</p>';
-    }
-
-    $product         = $data['product'];
-    $required_fields = isset($data['requiredFields']) ? $data['requiredFields'] : array();
-    $options         = isset($data['purchaseOptions']) ? $data['purchaseOptions'] : array();
 
     if (EseBills_Checkout_Guard::turnstile_enabled()) {
         // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- Cloudflare serves one unversioned script.

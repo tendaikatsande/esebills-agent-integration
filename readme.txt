@@ -85,6 +85,7 @@ Yes. All user-facing strings use WordPress i18n functions with the `esebills-age
 = 1.3.0 =
 * Security: Cloudflare Turnstile check on the checkout. Add your keys in Settings > EseBills Agent.
 * Security: limits on purchase attempts per visitor, and on orders per phone number and per meter or account.
+* Security: only the fields a product asks for are sent to EseBills.
 * Admin warning while the checkout has no security check.
 
 = 1.2.0 =
